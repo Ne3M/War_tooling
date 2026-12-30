@@ -2,22 +2,42 @@ const storage = {
     dbName: 'LGAnalysisHistory',
     storeName: 'default',
     openDB: (storeName, dbName = storage.dbName) => {
-        return new Promise((resolve, reject) => {
-            let request;
-            if ((typeof warList !== 'undefined')) {
-                request = indexedDB.open(dbName, warList.length);
-            } else {
-                request = indexedDB.open(dbName);
-            }
+        const openCurrentVersion = () => new Promise((resolve, reject) => {
+            const request = indexedDB.open(dbName);
+            request.onsuccess = () => {
+                const db = request.result;
+                db.onversionchange = () => db.close();
+                resolve(db);
+            };
+            request.onerror = () => reject(request.error);
+            request.onblocked = () => reject(new Error(`L'ouverture de la base "${dbName}" est bloquée`));
+        });
+
+        const createStore = (version) => new Promise((resolve, reject) => {
+            const request = indexedDB.open(dbName, version);
             request.onupgradeneeded = (event) => {
                 const db = event.target.result;
                 if (!db.objectStoreNames.contains(storeName)) {
-                db.createObjectStore(storeName);
+                    db.createObjectStore(storeName);
                 }
             };
-            request.onsuccess = () => resolve(request.result);
+            request.onsuccess = () => {
+                const db = request.result;
+                db.onversionchange = () => db.close();
+                resolve(db);
+            };
             request.onerror = () => reject(request.error);
-            request.versionchange = () => console.log;
+            request.onblocked = () => reject(new Error(`La création du store "${storeName}" est bloquée`));
+        });
+
+        return openCurrentVersion().then(async (db) => {
+            if (db.objectStoreNames.contains(storeName)) {
+                return db;
+            }
+
+            const version = db.version + 1;
+            db.close();
+            return createStore(version);
         });
     },
     setItem: async (storeName, key, value, dbName = storage.dbName) => {
